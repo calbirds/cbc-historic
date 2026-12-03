@@ -1,6 +1,8 @@
 import './style.css';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import { mergeSpeciesAliases } from './csv_historical_results.js';
 import leafletMarker2x from 'leaflet/dist/images/marker-icon-2x.png?url';
 import leafletMarker from 'leaflet/dist/images/marker-icon.png?url';
@@ -799,90 +801,27 @@ function ensureLeafletMap() {
     attributionControl: true,
   }).setView([37.5, -120.5], 6);
 
+  const lightMap = maplibreGL({
+    style: 'https://tiles.openfreemap.org/styles/positron',
+    attributionControl: {
+      customAttribution: '<a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
+    },
+  });
+
   const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 22,
     maxNativeZoom: 19,
+    referrerPolicy: 'strict-origin',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
   });
 
-  const esriSatellite = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    {
-      maxZoom: 22,
-      maxNativeZoom: 19,
-      attribution: 'Powered by <a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a> <span class="attr-sources">&mdash; Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community</span>',
-    }
-  );
-
-  const esriTopo = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-    {
-      maxZoom: 22,
-      maxNativeZoom: 19,
-      attribution: 'Powered by <a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a> <span class="attr-sources">&mdash; Sources: Esri, HERE, Garmin, Intermap, increment P Corp., GEBCO, USGS, FAO, NPS, NRCAN, GeoBase, IGN, Kadaster NL, Ordnance Survey, Esri Japan, METI, Esri China (Hong Kong), &copy; OpenStreetMap contributors, and the GIS User Community</span>',
-    }
-  );
-
-  const tileErr = {
-    lastAt: 0,
-    burst: 0,
-    activeName: 'Esri Topo',
-  };
-
-  const noteActiveBaseLayer = (name) => {
-    tileErr.activeName = name;
-    tileErr.burst = 0;
-    tileErr.lastAt = 0;
-  };
-
-  const switchToOsmIfActive = () => {
-    if (!leafletMap) return;
-    if (tileErr.activeName === 'OpenStreetMap') return;
-    try {
-      if (leafletMap.hasLayer(esriTopo)) leafletMap.removeLayer(esriTopo);
-    } catch {
-    }
-    try {
-      if (leafletMap.hasLayer(esriSatellite)) leafletMap.removeLayer(esriSatellite);
-    } catch {
-    }
-    try {
-      osm.addTo(leafletMap);
-      noteActiveBaseLayer('OpenStreetMap');
-    } catch {
-    }
-  };
-
-  const attachTileErrorFallback = (layer, layerName) => {
-    if (!layer || !layer.on) return;
-    layer.on('tileerror', () => {
-      if (tileErr.activeName !== layerName) return;
-      const now = Date.now();
-      if (tileErr.lastAt && now - tileErr.lastAt < 8000) tileErr.burst += 1;
-      else tileErr.burst = 1;
-      tileErr.lastAt = now;
-      if (tileErr.burst >= 4) switchToOsmIfActive();
-    });
-  };
-
-  attachTileErrorFallback(esriTopo, 'Esri Topo');
-  attachTileErrorFallback(esriSatellite, 'Esri Satellite');
-
+  lightMap.addTo(leafletMap);
   leafletBaseLayers = {
-    'Esri Topo': esriTopo,
-    'Esri Satellite': esriSatellite,
-    OpenStreetMap: osm,
+    'Light map': lightMap,
+    'Street map': osm,
   };
-
-  esriTopo.addTo(leafletMap);
-  noteActiveBaseLayer('Esri Topo');
   leafletBaseLayerControl = L.control.layers(leafletBaseLayers, null, { position: 'topright', collapsed: false });
   leafletBaseLayerControl.addTo(leafletMap);
-
-  leafletMap.on('baselayerchange', (e) => {
-    const name = e?.name || '';
-    if (name === 'Esri Topo' || name === 'Esri Satellite' || name === 'OpenStreetMap') noteActiveBaseLayer(name);
-  });
 
   try {
     if (!leafletMap.getPane(LEAFLET_CIRCLES_PANE)) {
