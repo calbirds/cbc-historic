@@ -10,7 +10,9 @@
     "serve": "vite preview"
   },
   "dependencies": {
+    "@maplibre/maplibre-gl-leaflet": "0.1.4",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "5.24.0",
     "plotly.js-basic-dist-min": "^2.35.2",
     "sql.js": "^1.10.3"
   },
