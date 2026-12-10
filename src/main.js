@@ -2567,7 +2567,8 @@ function getTableConfig(active) {
 
 function csvEscapeCell(v) {
   if (v === null || v === undefined) return '';
-  const s = String(v);
+  let s = String(v);
+  if (/^[=+@\t\r]/.test(s) || /^-(?![\d.]+$)/.test(s)) s = `'${s}`;
   if (/[",\n\r]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
   return s;
 }
