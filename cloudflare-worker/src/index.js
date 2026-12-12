@@ -1,10 +1,14 @@
 const UPSTREAM_ORIGIN = 'https://netapp.audubon.org';
 const UPSTREAM_PATH = '/CBCObservation/Reports/HistoricalResultsByCount.aspx';
 
+// The site itself, plus local dev (vite) on http://localhost / 127.0.0.1. Browsers always send Origin on these
+// cross-origin calls, so a request without one (scripts, curl) is refused.
+const ALLOWED_ORIGINS = new Set(['https://cbc-historic.calbirds.org', 'https://calbirds.github.io']);
+
 function isAllowedOrigin(origin) {
   try {
     const u = new URL(origin);
-    if (u.protocol === 'https:' && u.hostname.endsWith('.github.io')) return true;
+    if (u.origin === origin && ALLOWED_ORIGINS.has(origin)) return true;
     if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return true;
     return false;
   } catch {
@@ -30,7 +34,12 @@ function corsHeaders(request) {
 }
 
 function withCors(request, response) {
-  const headers = new Headers(response.headers);
+  const headers = new Headers();
+  for (const k of ['Content-Type', 'Cache-Control', 'Content-Disposition', 'Content-Length']) {
+    const v = response.headers.get(k);
+    if (v) headers.set(k, v);
+  }
+  headers.set('X-Content-Type-Options', 'nosniff');
   const cors = corsHeaders(request);
   for (const [k, v] of Object.entries(cors)) headers.set(k, v);
   return new Response(response.body, {
@@ -111,8 +120,15 @@ export default {
     upstreamUrl.searchParams.set('so', '0');
     upstreamUrl.searchParams.set('abbrev', abbrev);
 
+    // one cache entry per request that reaches Audubon: normalised parameters only, so case or extra parameters
+    // do not multiply entries
     const cache = caches.default;
-    const cacheKey = new Request(url.toString(), { method: 'GET' });
+    const keyUrl = new URL(url.origin + url.pathname);
+    keyUrl.searchParams.set('abbrev', abbrev);
+    keyUrl.searchParams.set('cid', String(cid));
+    keyUrl.searchParams.set('sy', String(sy));
+    keyUrl.searchParams.set('ey', String(ey));
+    const cacheKey = new Request(keyUrl.toString(), { method: 'GET' });
 
     let cached = null;
     try {
@@ -126,7 +142,7 @@ export default {
     }
 
     const upstreamRequest = new Request(upstreamUrl.toString(), {
-      method: request.method,
+      method: 'GET',
       headers: {
         'Accept': request.headers.get('Accept') ?? 'text/csv,*/*',
         'User-Agent': 'cbc-historic-cbc-proxy',
@@ -139,21 +155,26 @@ export default {
       return json(request, 502, { error: 'Upstream fetch failed', status: upstreamResponse.status });
     }
 
-    const headers = new Headers(upstreamResponse.headers);
+    // Audubon answers some errors with an HTML page and status 200: never cache or pass those on as CSV
+    const body = await upstreamResponse.text();
+    const type = upstreamResponse.headers.get('Content-Type') || '';
+    if (/html/i.test(type) || /^\s*</.test(body.slice(0, 200))) {
+      return json(request, 502, { error: 'Upstream returned a page, not CSV' });
+    }
+
+    const headers = new Headers();
     headers.set('Content-Type', 'text/csv; charset=utf-8');
     headers.set('Cache-Control', 'public, max-age=86400');
     headers.set('Content-Disposition', `inline; filename="${abbrev}.csv"`);
 
-    const responseToCache = new Response(upstreamResponse.body, {
-      status: upstreamResponse.status,
-      headers,
-    });
+    const responseToCache = new Response(body, { status: 200, headers });
 
     try {
       await cache.put(cacheKey, responseToCache.clone());
     } catch {
     }
 
-    return withCors(request, responseToCache);
+    const out = withCors(request, responseToCache);
+    return request.method === 'HEAD' ? new Response(null, { status: out.status, headers: out.headers }) : out;
   },
 };
