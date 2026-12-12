@@ -1,0 +1,13 @@
+{
+  "name": "cbc-historic-cbc-proxy-worker",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "^4.56.0"
+  },
+  "scripts": {
+    "login": "wrangler login",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}
