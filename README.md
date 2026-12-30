@@ -62,7 +62,7 @@ npm run build     # production build in dist/
 | `scripts/check_circle_data.mjs` | Compares the result with Audubon's own per-circle exports |
 | `cloudflare-worker/` | The old Audubon proxy, kept for reference; the site no longer uses it |
 
-Every push to `main` on GitHub builds the site and publishes it to GitHub Pages.
+The live site is hosted on Cloudflare Pages: run `npm run build`, then upload `dist/` to the Pages project. A push to GitHub does not publish anything.
 
 ## Credits
 
