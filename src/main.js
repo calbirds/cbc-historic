@@ -165,6 +165,13 @@ function formatShortDate(ts) {
   return `${mm}/${dd}/${yy}`;
 }
 
+const plotExportControls = `<select id="plotImageFormat" class="panel-select plot-format" aria-label="Image format">
+                  <option value="jpeg" selected>JPEG</option>
+                  <option value="png">PNG</option>
+                  <option value="svg">SVG</option>
+                </select>
+                <button id="plotImageBtn" class="popout-button is-text" type="button" disabled>Export plot</button>`;
+
 const mainTemplate = `
   <div class="app">
     <header class="topbar">
@@ -279,7 +286,8 @@ const mainTemplate = `
                 <select id="plotSpeciesSelect" class="panel-select" data-action="plot-species-select"></select>
               </div>
               <div class="plot-overlay-right">
-                <button id="plotExportOverlayBtn" class="popout-button is-text" type="button" aria-label="Download plot data (CSV)">Download</button>
+                ${plotExportControls}
+                <button id="plotExportOverlayBtn" class="popout-button is-text" type="button" aria-label="Download plot data (CSV)" data-tip="The plotted numbers as CSV">Download</button>
                 <button id="plotPopoutOverlayBtn" class="popout-button" type="button" aria-label="Pop out plot" data-tip="Pop out">⤢</button>
               </div>
             </div>
@@ -356,6 +364,7 @@ const plotPopoutTemplate = `
         <div class="plot-bar">
           <div class="plot-overlay-right">
             <select id="plotSpeciesSelect" class="panel-select" data-action="plot-species-select"></select>
+            ${plotExportControls}
           </div>
         </div>
         <div id="plot" class="plot">
@@ -380,6 +389,8 @@ const plotHeaderEl = document.getElementById('plotHeader');
 const plotEl = document.getElementById('plot');
 const plotPopoutOverlayBtnEl = document.getElementById('plotPopoutOverlayBtn');
 const plotExportOverlayBtnEl = document.getElementById('plotExportOverlayBtn');
+const plotImageBtnEl = document.getElementById('plotImageBtn');
+const plotImageFormatEl = document.getElementById('plotImageFormat');
 const plotSpeciesSelectEl = document.getElementById('plotSpeciesSelect');
 const plotCircleHintEl = document.getElementById('plotCircleHint');
 
@@ -1737,8 +1748,9 @@ const AXIS_STYLE_BASE = {
   automargin: true,
 };
 
-function setPlotHeader({ title } = {}) {
+function setPlotHeader({ title, enableExport } = {}) {
   currentPlotTitle = title || null;
+  if (plotImageBtnEl) plotImageBtnEl.disabled = !enableExport;
   applyHeaderTheme();
   try {
     if (plotHeaderEl) plotHeaderEl.innerHTML = '';
@@ -2690,31 +2702,46 @@ async function renderPlot(active) {
   clearPlot('Select a tab to plot.');
 }
 
-async function downloadPngFromPlot() {
-  if (!plotEl) return;
-  if (!state.species) return;
-
+async function exportPlotImage() {
+  if (!plotEl || !state.species) return;
   const { mount } = ensurePlotScaffold();
-  if (!mount) return;
+  if (!mount?.data?.length) return;
 
-  const title = currentPlotTitle || `${countDisplayName()} - ${activeTab}`;
-  const filename = `${sanitizeFilenamePart(title)}.png`;
+  const format = plotImageFormatEl?.value || 'jpeg';
+  let title = currentPlotTitle || `${countDisplayName()} - ${activeTab}`;
+  let layout = mount.layout;
+  if (IS_POPOUT_PLOT && state.selectedSpecies) {
+    title = `${title} - ${stripBracketedText(state.selectedSpecies)}`;
+    const [first, ...rest] = layout.annotations || [];
+    if (first) layout = { ...layout, annotations: [{ ...first, text: `<b>${escapeHtmlForPlotText(title)}</b>` }, ...rest] };
+  }
 
   const Plotly = await getPlotly();
-  Plotly.toImage(mount, { format: 'png', scale: 2 })
-    .then((dataUrl) => {
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    })
-    .catch(() => {
-    });
+  const { width, height } = mount.getBoundingClientRect();
+  const url = await Plotly.toImage(
+    { data: mount.data, layout },
+    { format, width: Math.round(width), height: Math.round(height), scale: format === 'svg' ? 1 : 3 }
+  );
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${sanitizeFilenamePart(title)}.${format === 'jpeg' ? 'jpg' : format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
-
+plotImageBtnEl?.addEventListener('click', async () => {
+  plotImageBtnEl.disabled = true;
+  try {
+    await exportPlotImage();
+    plotImageBtnEl.textContent = 'Export plot';
+  } catch (err) {
+    console.error(err);
+    plotImageBtnEl.textContent = 'Export failed, try again';
+  } finally {
+    plotImageBtnEl.disabled = false;
+  }
+});
 
 panelEl?.addEventListener('click', (e) => {
   const cell = e.target?.closest?.('[data-action="plot-species"]');

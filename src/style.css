@@ -867,6 +867,16 @@ body.is-popout-plot #plotPopoutOverlayBtn {
   white-space: nowrap;
 }
 
+.popout-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.panel-select.plot-format {
+  min-width: 0;
+  width: auto;
+}
+
 .popout-button:hover {
   background: var(--table-header-bg);
 }
