@@ -407,17 +407,88 @@ const resourcesCardEl = document.querySelector('.resources-card');
 
 let lastIngestedIndex = null;
 
+const SPECIES_ORDERS = [
+  ['ebird', 'eBird taxonomy', 'Current eBird names and order; the name in the count record is in the second column'],
+  ['audubon', 'Audubon taxonomy', "Audubon's names as in the count record, in the order Audubon uses now (the eBird order)"],
+  ['alphabetic', 'Alphabetic', "Audubon's names, A to Z"],
+];
+
+function exportTable(cfg, suffix = '') {
+  const ci = state.countInfo || {};
+  const base = sanitizeFilenamePart(ci.CountCode || ci.CountName || 'cbc');
+  const tab = sanitizeFilenamePart(cfg.title || activeTab);
+  downloadCsv(`${base}_${tab}${suffix}.csv`, rowsToCsv(cfg.rows || [], cfg.columns || []));
+}
+
+function downloadMenuEl() {
+  return panelHeaderEl?.querySelector('.download-menu');
+}
+
+function toggleDownloadMenu(open = downloadMenuEl()?.classList.contains('hidden')) {
+  const menu = downloadMenuEl();
+  if (!menu) return;
+  menu.classList.toggle('hidden', !open);
+  panelHeaderEl.querySelector('[data-action="export-table"]')?.setAttribute('aria-expanded', String(!!open));
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target?.closest?.('.download-group')) toggleDownloadMenu(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') toggleDownloadMenu(false);
+});
+
+let speciesNames = null;
+async function loadSpeciesNames() {
+  if (!speciesNames) {
+    const res = await fetch(`${import.meta.env.BASE_URL}data/species_names.json`);
+    if (!res.ok) throw new Error(`species_names.json: ${res.status}`);
+    speciesNames = (await res.json()).names;
+  }
+  return speciesNames;
+}
+
+async function exportSpecies(btn) {
+  const order = btn.dataset.order;
+  const cfg = getTableConfig('species');
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  let rows = cfg.rows.map((row) => ({ row, name: stripBracketedText(row.Species) }));
+  let columns = cfg.columns;
+  try {
+    if (order === 'alphabetic') {
+      rows.sort(byName);
+    } else {
+      const names = await loadSpeciesNames();
+      const place = (r) => names[r.name]?.[0] ?? Infinity;
+      rows.sort((a, b) => (place(a) === place(b) ? byName(a, b) : place(a) - place(b)));
+      if (order === 'ebird') {
+        rows = rows.map((r) => ({ name: r.name, row: { ...r.row, Species: names[r.name]?.[1] || r.name } }));
+        columns = ['Species', 'Name in count record', ...columns.slice(1)];
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    btn.querySelector('b').textContent = 'Download failed, try again';
+    return;
+  }
+  const out = rows.map(({ row, name }) => (order === 'ebird' ? { ...row, 'Name in count record': name } : { ...row, Species: name }));
+  exportTable({ title: cfg.title, rows: out, columns }, `_${order}`);
+  toggleDownloadMenu(false);
+}
+
 panelHeaderEl?.addEventListener('click', (e) => {
   const dlBtn = e.target?.closest?.('[data-action="export-table"]');
   if (dlBtn) {
     e.preventDefault();
     if (!state.species) return;
-    const cfg = getTableConfig(activeTab);
-    const csv = rowsToCsv(cfg.rows || [], cfg.columns || []);
-    const ci = state.countInfo || {};
-    const base = sanitizeFilenamePart(ci.CountCode || ci.CountName || 'cbc');
-    const tab = sanitizeFilenamePart(cfg.title || activeTab);
-    downloadCsv(`${base}_${tab}.csv`, csv);
+    if (activeTab === 'species') toggleDownloadMenu();
+    else exportTable(getTableConfig(activeTab));
+    return;
+  }
+
+  const orderBtn = e.target?.closest?.('[data-order]');
+  if (orderBtn) {
+    exportSpecies(orderBtn);
     return;
   }
 
@@ -2241,8 +2312,14 @@ function renderPanel(active) {
   const cfg = getTableConfig(active);
   const rightActions = [];
 
+  const isSpecies = active === 'species';
+  const menu = SPECIES_ORDERS.map(
+    ([id, label, note]) => `<button type="button" data-order="${id}"><b>${label}</b><span>${note}</span></button>`
+  ).join('');
   rightActions.push(
-    `<button class="popout-button is-text" type="button" data-action="export-table" aria-label="Download table (CSV)">Download</button>`
+    `<div class="download-group"><button class="popout-button is-text" type="button" data-action="export-table" aria-label="Download table (CSV)"${
+      isSpecies ? ' aria-expanded="false"' : ''
+    }>Download</button>${isSpecies ? `<div class="download-menu hidden">${menu}</div>` : ''}</div>`
   );
 
   if (!IS_POPOUT_TABLE) {

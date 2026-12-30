@@ -867,6 +867,56 @@ body.is-popout-plot #plotPopoutOverlayBtn {
   white-space: nowrap;
 }
 
+.download-group {
+  position: relative;
+}
+
+.download-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1200;
+  width: 19rem;
+  max-width: 80vw;
+  padding: 0.3rem;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 8px;
+  background: #f4f6f8;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.download-menu.hidden {
+  display: none;
+}
+
+.download-menu button {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #2d3748;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.download-menu button:hover,
+.download-menu button:focus-visible {
+  background: var(--table-header-bg);
+}
+
+.download-menu b,
+.download-menu span {
+  display: block;
+}
+
+.download-menu b {
+  color: var(--accent-teal);
+}
+
 .popout-button:disabled {
   opacity: 0.45;
   cursor: default;

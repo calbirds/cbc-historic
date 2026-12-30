@@ -10,7 +10,7 @@ The [Christmas Bird Count](https://www.audubon.org/community-science/christmas-b
 
 1. Click a circle on the map, or search by name or code (for example `Putah` or `CAPC`).
 2. The Species, Weather, Effort and Participation tables fill in. Click a species to plot it.
-3. Use **Download** for the numbers of a table or plot as CSV, **Export plot** for the plot as an image (JPEG, PNG or SVG), and ⤢ to open it in its own window.
+3. Use **Download** for the numbers of a table or plot as CSV (the species table in eBird, Audubon or alphabetic order), **Export plot** for the plot as an image (JPEG, PNG or SVG), and ⤢ to open it in its own window.
 
 Circles you open are kept in your browser, so they load faster next time.
 

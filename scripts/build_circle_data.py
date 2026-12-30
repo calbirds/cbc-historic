@@ -114,7 +114,7 @@ def main():
             weather[d['abbrev'], int(d['count_yr'])] = [d[k].strip().replace(',', ', ') for k in WEATHER]
 
     if not args.check:
-        shutil.rmtree(OUT, ignore_errors=True)
+        shutil.rmtree(OUT / 'circles', ignore_errors=True)
     (out / 'circles').mkdir(parents=True, exist_ok=True)
     last = max(y for m in dates.values() for y in m)
     n_conflict = 0

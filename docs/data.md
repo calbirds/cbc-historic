@@ -26,6 +26,28 @@ Two things come from elsewhere: circle names and the list of circles come from A
 7. **Temperatures** are left out. The release has no unit, and mixes the two: the 2024 low for Putah Creek is given as 2.2, which is °C, while its earlier years are in °F.
 8. **Species names** are Audubon's. The site makes one change when showing them: "Oak/Juniper Titmouse (Plain Titmouse)" is added to Oak Titmouse in circles that report Oak but not Juniper Titmouse.
 
+## Species names and order
+
+Audubon's names stay as they are on the page. `public/data/species_names.json` gives every name its place in the eBird taxonomy (2026) and, where it is certain, its current eBird name. The species download uses it:
+
+| Choice | Names | Order |
+|---|---|---|
+| eBird taxonomy | Current eBird names, with the name in the count record in the second column | eBird |
+| Audubon taxonomy | As in the count record | eBird, which Audubon uses too since the 127th count |
+| Alphabetic | As in the count record | A to Z |
+
+- **Splits.** If a species was split after the count, the old name covers more than one of today's species. It gets eBird's combined name where there is one: "Marsh Wren" becomes "Western/Eastern Marsh Wren".
+- **Not certain.** Without a certain current name, the record's name is kept and the row is listed next to its closest relative.
+- **Counts** are never added up, divided or moved to another species.
+
+Rebuild it once a year with the new eBird taxonomy, and after a new release from Audubon:
+
+```
+python3 scripts/build_species_names.py TAXONOMY.json RELEASE.zip --review names.csv
+```
+
+`names.csv` lists every name that is not a current eBird name, to check by eye.
+
 ## File format
 
 `public/data/index.json` lists the circles with a file (`circles`), the map circles without data (`noData`), the release date and the last count number.
