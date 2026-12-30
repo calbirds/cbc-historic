@@ -294,6 +294,7 @@ const mainTemplate = `
 
     <footer class="footerbar">
       <span class="footerCopyright">&copy; 2026 Bart Wickel / <a href="https://calbirds.org/" target="_blank" rel="noopener noreferrer" style="color:inherit">CalBirds</a></span>
+      <a class="coffee" href="https://buymeacoffee.com/bartg" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">&#9749;</span> Buy me a coffee</a>
     </footer>
 
     <div id="infoModal" class="modalOverlay hidden" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
@@ -324,6 +325,10 @@ const mainTemplate = `
           <p style="margin-top: 12px; font-weight: 800;">
             <a href="https://github.com/calbirds/cbc-historic" target="_blank" rel="noopener noreferrer">View the source code on GitHub</a>
           </p>
+          <div class="support">
+            <p><strong>If this tool is helpful to you, please consider supporting this entirely volunteer-based effort.</strong></p>
+            <a class="coffee" href="https://buymeacoffee.com/bartg" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">&#9749;</span> Buy me a coffee</a>
+          </div>
 
         </div>
       </div>
