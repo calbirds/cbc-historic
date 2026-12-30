@@ -49,6 +49,25 @@ NAMES = {
     'Herring x Lesser Black-backed Gull (hybrid)': None, 'Bananaquit (Caribbean)': None,
     'Marsh Wren (palustris Group)': 'Eastern Marsh Wren', 'Sedge Wren (Grass)': None,
 }
+# Split species: the one name that fits a circle by where it is, as boxes of west, south, east, north; first match
+# counts. Outside the boxes both species are possible in the count season and the combined name above stays.
+LOCAL = {
+    'Herring Gull': [('American Herring Gull', -180, -60, -30, 90)],
+    'Whimbrel': [('Hudsonian Whimbrel', -135, -60, -30, 90), ('Eurasian Whimbrel', 100, -60, 180, 90)],
+    'Mew Gull': [('Short-billed Gull', -180, 25, -100, 90)],
+    'Willet': [('Prairie Willet', -135, 25, -60, 90)],
+    'Marsh Wren': [('Western Marsh Wren', -135, 15, -104, 90), ('Eastern Marsh Wren', -96, 24, -50, 90)],
+    'House Wren': [('Northern House Wren', -135, 23, -50, 90), ('Southern House Wren', -92, -60, -62, 12)],
+    'Yellow Warbler': [('Northern Yellow Warbler', -170, 28, -50, 90)],
+    'Warbling Vireo': [('Western Warbling Vireo', -135, 30, -105, 90), ('Eastern Warbling Vireo', -95, 25, -50, 90)],
+    'Western Scrub-Jay': [
+        ("Woodhouse's Scrub-Jay", -116.4, 35.5, -114.8, 42), ('California Scrub-Jay', -118.9, 36.5, -118.6, 37),
+        ('California Scrub-Jay', -130, 32.5, -118.9, 50), ('California Scrub-Jay', -118.9, 32.5, -116, 36.5),
+        ('California Scrub-Jay', -118.9, 45, -116, 50), ('California Scrub-Jay', -118, 27, -113, 32.5),
+        ('California Scrub-Jay', -115, 22.5, -109.4, 27),
+        ("Woodhouse's Scrub-Jay", -114.8, 32.5, -90, 50),
+        ("Woodhouse's Scrub-Jay", -113, 31, -109, 32.5), ("Woodhouse's Scrub-Jay", -109, 15, -90, 32.5)],
+}
 # Species whose only change is the English name. Every other species found by scientific name keeps the
 # record's name, because the old name also covered birds that are now another species.
 RENAMED = {
@@ -143,6 +162,10 @@ def main():
             return genus[-1]
         return None
 
+    wrong = [n for rules in LOCAL.values() for n, *_ in rules if n not in by_name]
+    if wrong:
+        raise SystemExit(f'not current eBird names: {wrong}')
+
     out, review, lost = {}, [], []
     for name in sorted(records):
         t, how = current(name)
@@ -156,7 +179,8 @@ def main():
     if lost:
         raise SystemExit(f'{len(lost)} names without a place, add to PLACE: {sorted(lost, reverse=True)}')
     (DATA / 'species_names.json').write_text(json.dumps(
-        {'source': 'eBird taxonomy 2026', 'names': out}, ensure_ascii=False, separators=(',', ':')) + '\n')
+        {'source': 'eBird taxonomy 2026', 'names': out,
+         'local': {k: [[n, by_name[n]['taxonOrder'], *box] for n, *box in v] for k, v in LOCAL.items()}}, ensure_ascii=False, separators=(',', ':')) + '\n')
     if args.review:
         with open(args.review, 'w', newline='') as f:
             w = csv.writer(f)

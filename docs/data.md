@@ -36,7 +36,7 @@ Audubon's names stay as they are on the page. `public/data/species_names.json` g
 | Audubon taxonomy | As in the count record | eBird, which Audubon uses too since the 127th count |
 | Alphabetic | As in the count record | A to Z |
 
-- **Splits.** If a species was split after the count, the old name covers more than one of today's species. It gets eBird's combined name where there is one: "Marsh Wren" becomes "Western/Eastern Marsh Wren".
+- **Splits.** If a species was split after the count, the old name covers more than one of today's species. It gets the one name that fits the circle's location: "Marsh Wren" is "Western Marsh Wren" in California and "Eastern Marsh Wren" on the Atlantic coast. The areas are in `LOCAL` in the script. Where both species can occur in the count season, eBird's combined name is used ("Western/Eastern Marsh Wren").
 - **Not certain.** Without a certain current name, the record's name is kept and the row is listed next to its closest relative.
 - **Counts** are never added up, divided or moved to another species.
 

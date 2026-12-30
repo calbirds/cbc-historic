@@ -443,9 +443,16 @@ async function loadSpeciesNames() {
   if (!speciesNames) {
     const res = await fetch(`${import.meta.env.BASE_URL}data/species_names.json`);
     if (!res.ok) throw new Error(`species_names.json: ${res.status}`);
-    speciesNames = (await res.json()).names;
+    speciesNames = await res.json();
   }
   return speciesNames;
+}
+
+function currentSpeciesName(list, name, lon, lat) {
+  const local = (list.local[name] || []).find(([, , w, s, e, n]) => lon !== null && lat !== null && lon >= w && lon <= e && lat >= s && lat <= n);
+  if (local) return { place: local[1], ebird: local[0] };
+  const [place, ebird] = list.names[name] || [Infinity];
+  return { place, ebird: ebird || name };
 }
 
 async function exportSpecies(btn) {
@@ -458,11 +465,13 @@ async function exportSpecies(btn) {
     if (order === 'alphabetic') {
       rows.sort(byName);
     } else {
-      const names = await loadSpeciesNames();
-      const place = (r) => names[r.name]?.[0] ?? Infinity;
+      const list = await loadSpeciesNames();
+      const { Lon = null, Lat = null } = state.countInfo || {};
+      rows = rows.map((r) => ({ ...r, ...currentSpeciesName(list, r.name, Lon, Lat) }));
+      const place = (r) => r.place;
       rows.sort((a, b) => (place(a) === place(b) ? byName(a, b) : place(a) - place(b)));
       if (order === 'ebird') {
-        rows = rows.map((r) => ({ name: r.name, row: { ...r.row, Species: names[r.name]?.[1] || r.name } }));
+        rows = rows.map((r) => ({ name: r.name, row: { ...r.row, Species: r.ebird } }));
         columns = ['Species', 'Name in count record', ...columns.slice(1)];
       }
     }
