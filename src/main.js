@@ -4,6 +4,7 @@ import L from 'leaflet';
 import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { mergeSpeciesAliases } from './csv_historical_results.js';
+import { CONFLICT, tablesFromCircleData } from './circle_data.js';
 import leafletMarker2x from 'leaflet/dist/images/marker-icon-2x.png?url';
 import leafletMarker from 'leaflet/dist/images/marker-icon.png?url';
 import leafletMarkerShadow from 'leaflet/dist/images/marker-shadow.png?url';
@@ -83,194 +84,74 @@ function safeClone(obj) {
   }
 }
 
-const CBC_RESULTS_URL = 'https://netapp.audubon.org/CBCObservation/Historical/ResultsByCount.aspx';
-const CBC_HISTORICAL_RESULTS_URL = 'https://netapp.audubon.org/CBCObservation/Reports/HistoricalResultsByCount.aspx';
 const CBC_MAP_URL = 'https://gis.audubon.org/christmasbirdcount/';
-const CBC_PORTAL_URL = 'https://netapp.audubon.org/aap/application/cbc';
+const CBC_PORTAL_URL = 'https://cbc.audubon.org/';
+const DATA_DOC_URL = 'https://github.com/calbirds/cbc-historic/blob/main/docs/data.md';
 const CBC_126_CIRCLES_QUERY_URL =
   'https://services1.arcgis.com/lDFzr3JyGEn5Eymu/arcgis/rest/services/CBC_126/FeatureServer/0/query';
-const MAX_CSV_BYTES = 10 * 1024 * 1024;
-const CURRENT_MAX_COUNT_INDEX = 126;
 
 const SEED_CODES = ['CAPC', 'CARC', 'WAPT'];
 const SEED_VERSION = '2026-11-20.3';
 
-function normalizeWorkerBaseUrl(raw) {
-  const s = cleanText(raw || '');
-  if (!s) return '';
-  return s.replace(/\/+$/, '');
-}
+const NO_DATA_TEXT = 'No historical data in this file for this circle.';
+const noDataCodes = new Set();
 
-const DEFAULT_CBC_WORKER_BASE_URL = 'https://cbc-historic-cbc-proxy.cbc-weather.workers.dev';
-const CBC_WORKER_BASE_URL = normalizeWorkerBaseUrl(import.meta?.env?.VITE_CBC_WORKER_BASE || DEFAULT_CBC_WORKER_BASE_URL);
-
-function buildWorkerCsvDownloadUrl({ abbrev, cid, sy, ey }) {
-  if (!CBC_WORKER_BASE_URL) return null;
-  const code = cleanText(abbrev || '');
-  const cidNum = typeof cid === 'number' ? cid : parseInt(String(cid || '').trim(), 10);
-  const syNum = typeof sy === 'number' ? sy : parseInt(String(sy || '').trim(), 10);
-  const eyNum = typeof ey === 'number' ? ey : parseInt(String(ey || '').trim(), 10);
-  if (!code || !Number.isFinite(cidNum)) return null;
-  const params = new URLSearchParams();
-  params.set('abbrev', code);
-  params.set('cid', String(cidNum));
-  params.set('sy', String(Number.isFinite(syNum) ? syNum : 1));
-  params.set('ey', String(Number.isFinite(eyNum) ? eyNum : CURRENT_MAX_COUNT_INDEX));
-  return `${CBC_WORKER_BASE_URL}/cbc/circle?${params.toString()}`;
-}
-
-async function fetchCircleCsvTextFromWorker({ abbrev, cid, sy, ey }) {
-  const url = buildWorkerCsvDownloadUrl({ abbrev, cid, sy, ey });
-  if (!url) throw new Error('CSV proxy is not configured. Set VITE_CBC_WORKER_BASE and rebuild the site.');
-
-  const r = await fetch(url, { method: 'GET', credentials: 'omit' });
-  if (!r.ok) {
-    const hint = r.status === 403 ? ' (origin not allowed by worker CORS)' : '';
-    throw new Error(`CSV proxy request failed: ${r.status}${hint}`);
+let dataIndexPromise = null;
+function loadDataIndex() {
+  if (!dataIndexPromise) {
+    dataIndexPromise = fetchJsonWithRetry(new URL('data/index.json', window.location.href).toString()).catch((err) => {
+      dataIndexPromise = null;
+      throw err;
+    });
   }
-
-  const len = parseInt(r.headers.get('content-length') || '', 10);
-  if (Number.isFinite(len) && len > MAX_CSV_BYTES) throw new Error('CSV file is too large.');
-
-  const text = await r.text();
-  if (text.length > MAX_CSV_BYTES) throw new Error('CSV file is too large.');
-  return text;
+  return dataIndexPromise;
 }
 
-function openUrlInNewTab(url) {
-  if (!url) return;
-  const a = document.createElement('a');
-  a.href = url;
-  a.target = '_blank';
-  a.rel = 'noopener noreferrer';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+async function fetchCircleData(code) {
+  const index = await loadDataIndex();
+  if (!index.circles.includes(code)) return null;
+  const url = new URL(`data/circles/${code}.json`, window.location.href);
+  url.searchParams.set('v', index.release);
+  return fetchJsonWithRetry(url.toString());
 }
 
-async function downloadAndIngestCircle({ abbrev, cid, name }) {
-  const code = cleanText(abbrev || '');
-  const cidNum = typeof cid === 'number' ? cid : parseInt(String(cid || '').trim(), 10);
-  if (!code || !Number.isFinite(cidNum)) throw new Error('Missing count circle code or ID.');
-
-  const workerUrl = buildWorkerCsvDownloadUrl({ abbrev: code, cid: cidNum, sy: 1, ey: CURRENT_MAX_COUNT_INDEX });
-  if (!workerUrl) {
-    throw new Error('CSV proxy is not configured. Set VITE_CBC_WORKER_BASE and rebuild the site.');
+async function loadCircleFromData(code, isCurrent) {
+  const doc = await fetchCircleData(code);
+  if (!isCurrent()) return;
+  if (!doc) {
+    noDataCodes.add(code);
+    if (lastIngestedIndex) renderIngestedCountsList(lastIngestedIndex);
+    renderCountHeader();
+    const msg = `<div class="empty">${NO_DATA_TEXT}</div>`;
+    panelEl.innerHTML = msg;
+    summaryEl.innerHTML = msg;
+    return;
   }
-
-  const csvText = await fetchCircleCsvTextFromWorker({ abbrev: code, cid: cidNum, sy: 1, ey: CURRENT_MAX_COUNT_INDEX });
-  const filenameBase = [name, code, cidNum].filter((x) => x).join('_').replace(/\s+/g, '_');
-  const f = new File([csvText], `${filenameBase || code}.csv`, { type: 'text/csv' });
-  await handleFile(f);
-}
-
-function u8ToArrayBuffer(u8) {
-  if (!u8) return null;
-  if (u8 instanceof ArrayBuffer) return u8;
-  if (ArrayBuffer.isView(u8)) {
-    return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-  }
-  return null;
-}
-
-async function buildSqliteBytesFromParsed(parsed) {
-  const SQL = await getSql();
-  const db = new SQL.Database();
-
-  db.run('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-  const put = db.prepare('INSERT OR REPLACE INTO kv(key, value) VALUES(?, ?)');
-  const saveJson = (key, value) => {
-    put.run([key, JSON.stringify(value)]);
+  const t = tablesFromCircleData(doc);
+  const yearsFull = continuousYears(t.years);
+  state = {
+    ...state,
+    ...t,
+    species: mergeSpeciesAliases(t.species),
+    yearsFull,
+    missingYears: missingYearsFromRanges(t.years, yearsFull),
+    sourceUrl: null,
+    maxCountIndex: Math.max(...t.meta.map((m) => m.CountIndex)),
+    ranges: {
+      speciesYears: yearRangeStr(yearsFull),
+      weatherYears: yearRangeStr(yearsFromRows(t.weather)),
+      effortYears: yearRangeStr(yearsFromRows(t.effort)),
+      participationYears: yearRangeStr(yearsFromRows(t.participation)),
+    },
+    filename: null,
+    selectedSpecies: null,
+    speciesFilterRare: false,
+    speciesFilterOwls: false,
   };
-
-  saveJson('countInfo', parsed?.countInfo || null);
-  saveJson('ranges', parsed?.ranges || null);
-  saveJson('years', parsed?.years || []);
-  saveJson('yearsFull', parsed?.yearsFull || []);
-  saveJson('missingYears', parsed?.missingYears || []);
-  saveJson('meta', parsed?.meta || []);
-  saveJson('sourceUrl', parsed?.sourceUrl || null);
-  saveJson('maxCountIndex', parsed?.maxCountIndex || null);
-  saveJson('species', parsed?.species || []);
-  saveJson('weather', parsed?.weather || []);
-  saveJson('effort', parsed?.effort || []);
-  saveJson('participation', parsed?.participation || []);
-  saveJson('savedAt', new Date().toISOString());
-  put.free();
-
-  const bytes = db.export();
-  db.close();
-  return bytes;
-}
-
-async function storeSqliteBytesForCode(code, sqliteBytes) {
-  const needle = cleanText(code || '');
-  const ab = u8ToArrayBuffer(sqliteBytes);
-  if (!needle || !ab) throw new Error('Missing code or database bytes.');
-
-  await idbSet(`${IDB_KEY_DB_PREFIX}${needle}`, ab);
-
-  let idx;
-  try {
-    idx = await loadCountsIndex();
-  } catch {
-    idx = [];
-  }
-
-  const next = (idx || []).filter((r) => r?.code !== needle);
-  try {
-    const row = await buildIndexRowFromSqliteBytes(needle, ab);
-    next.push(row);
-  } catch {
-    const now = Date.now();
-    next.push({ code: needle, name: needle, range: '—', maxCountIndex: null, updatedAt: now });
-  }
-
-  await saveCountsIndex(next);
-  renderIngestedCountsList(next);
-}
-
-async function updateStoredCircleFromWorker({ abbrev, cid, name }) {
-  const code = cleanText(abbrev || '');
-  const cidNum = typeof cid === 'number' ? cid : parseInt(String(cid || '').trim(), 10);
-  if (!code || !Number.isFinite(cidNum)) throw new Error('Missing count circle code or ID.');
-
-  const workerUrl = buildWorkerCsvDownloadUrl({ abbrev: code, cid: cidNum, sy: 1, ey: CURRENT_MAX_COUNT_INDEX });
-  if (!workerUrl) throw new Error('CSV proxy is not configured. Set VITE_CBC_WORKER_BASE and rebuild the site.');
-
-  setDownloadingIndicator(true);
-  try {
-    const csvText = await fetchCircleCsvTextFromWorker({ abbrev: code, cid: cidNum, sy: 1, ey: CURRENT_MAX_COUNT_INDEX });
-    const filenameBase = [name, code, cidNum].filter((x) => x).join('_').replace(/\s+/g, '_');
-    const f = new File([csvText], `${filenameBase || code}.csv`, { type: 'text/csv' });
-    const parsed = await parseUploadedFile(f);
-    const sqliteBytes = await buildSqliteBytesFromParsed(parsed);
-    await storeSqliteBytesForCode(code, sqliteBytes);
-  } finally {
-    setDownloadingIndicator(false);
-  }
-}
-
-const KNOWN_COUNT_IDS = {
-  CAPC: 57023,
-  CASM: 57049,
-  CACC: 57441,
-  CARC: 58818,
-  WAPT: 54929,
-};
-
-function buildDefaultCsvDownloadUrl({ abbrev, cid }) {
-  const code = cleanText(abbrev || '');
-  const cidNum = typeof cid === 'number' ? cid : parseInt(String(cid || '').trim(), 10);
-  if (!code || !Number.isFinite(cidNum)) return null;
-  const params = new URLSearchParams();
-  params.set('rf', 'CSV');
-  params.set('cid', String(cidNum));
-  params.set('sy', '1');
-  params.set('ey', String(CURRENT_MAX_COUNT_INDEX));
-  params.set('so', '0');
-  params.set('abbrev', code);
-  return `${CBC_HISTORICAL_RESULTS_URL}?${params.toString()}`;
+  renderCountHeader();
+  renderSummary();
+  setActiveTab('species');
+  await saveCurrentStateToSqlite().catch(() => {});
 }
 
 function formatShortDate(ts) {
@@ -333,14 +214,14 @@ const mainTemplate = `
 
                 <div class="section-title">Summary</div>
                 <div id="summary" class="summary">
-                  <div class="empty">No CSV loaded.</div>
+                  <div class="empty">No circle loaded.</div>
                 </div>
 
                 <div class="section-title">Resources</div>
                 <div class="resources-links">
-                  <a class="link" href="${CBC_RESULTS_URL}" target="_blank" rel="noopener noreferrer">Download Audubon CBC Count Results</a>
+                  <a class="link" href="${DATA_DOC_URL}" target="_blank" rel="noopener noreferrer">About this data</a>
                   <a class="link" href="${CBC_MAP_URL}" target="_blank" rel="noopener noreferrer">Audubon CBC map</a>
-                  <a class="link" href="${CBC_PORTAL_URL}" target="_blank" rel="noopener noreferrer">Audubon Application Portal</a>
+                  <a class="link" href="${CBC_PORTAL_URL}" target="_blank" rel="noopener noreferrer">Audubon CBC portal</a>
                 </div>
               </div>
             </div>
@@ -360,7 +241,7 @@ const mainTemplate = `
           <div class="layout-right-top">
             <div id="countHeader" class="count-header card">
               <div class="count-header-bar">
-                <div id="countHeaderText" class="count-header-text">Load a CSV or select existing count data</div>
+                <div id="countHeaderText" class="count-header-text">Click a circle on the map or search by name</div>
                 <div class="tabs" role="tablist" aria-label="Tables">
                   <button id="tabSpecies" class="tab-button active" type="button">Species</button>
                   <button id="tabWeather" class="tab-button" type="button">Weather</button>
@@ -374,7 +255,7 @@ const mainTemplate = `
             <div class="table-pane card">
               <div id="panelHeader" class="panel-header"></div>
               <div id="panel" class="panel">
-                <div class="empty">Table appears here when a CSV is loaded.</div>
+                <div class="empty">The table appears here when a circle is loaded.</div>
               </div>
             </div>
           </div>
@@ -398,8 +279,8 @@ const mainTemplate = `
                 <select id="plotSpeciesSelect" class="panel-select" data-action="plot-species-select"></select>
               </div>
               <div class="plot-overlay-right">
-                <button id="plotExportOverlayBtn" class="popout-button" type="button" aria-label="Export CSV" title="Export CSV">⤓</button>
-                <button id="plotPopoutOverlayBtn" class="popout-button" type="button" aria-label="Pop out plot" title="Pop out">⤢</button>
+                <button id="plotExportOverlayBtn" class="popout-button" type="button" aria-label="Export CSV" data-tip="Export CSV">⤓</button>
+                <button id="plotPopoutOverlayBtn" class="popout-button" type="button" aria-label="Pop out plot" data-tip="Pop out">⤢</button>
               </div>
             </div>
             <div id="plot" class="plot">
@@ -427,19 +308,21 @@ const mainTemplate = `
           </p>
           <p style="margin-top: 10px; font-weight: 700;">This tool was developed to help count circle compilers and other interested parties by:</p>
           <ul>
-            <li>
-              Fetching historical data per circle from the Audubon CBC historical results
-            </li>
-            <li>Allow quick visualization of historical count data</li>
+            <li>Showing the historical record of each count circle: species, weather, effort and participation</li>
+            <li>Allowing quick visualization of historical count data</li>
             <li>Saving a local cache for faster repeat visits</li>
           </ul>
 
           <p style="margin-top: 12px; font-weight: 800;">How to use</p>
           <p>
-            Click a circle on the map (or search by name/code) to load data. The app downloads that circle’s data, stores it locally in your browser, and fills the tables and plot. Use the ↻ Update button in Available data to refresh a circle.
+            Click a circle on the map (or search by name/code) to load data. The app stores that circle’s data in your browser and fills the tables and plot.
+          </p>
+          <p style="margin-top: 12px; font-weight: 800;">About the data</p>
+          <p>
+            Counts come from the National Audubon Society’s full Christmas Bird Count data release and run from count 1 (winter 1900) to count 125 (winter 2024). ND means the circle has no count for that year. A ? means the release has different numbers for the same species and year. <a href="${DATA_DOC_URL}" target="_blank" rel="noopener noreferrer">Read more about the data</a>.
           </p>
           <p style="margin-top: 12px; font-weight: 800;">
-            <a href="https://github.com/hydrospheric0/cbc-historic/" target="_blank" rel="noopener noreferrer">View the source code on GitHub</a>
+            <a href="https://github.com/calbirds/cbc-historic" target="_blank" rel="noopener noreferrer">View the source code on GitHub</a>
           </p>
 
         </div>
@@ -480,8 +363,6 @@ const plotPopoutTemplate = `
 
 app.innerHTML = IS_POPOUT_TABLE ? tablePopoutTemplate : IS_POPOUT_PLOT ? plotPopoutTemplate : mainTemplate;
 
-const dropzoneEl = document.getElementById('dropzone');
-const fileInputEl = document.getElementById('fileInput');
 const ingestedEl = document.getElementById('ingested');
 const summaryEl = document.getElementById('summary');
 const mapEl = document.getElementById('map');
@@ -1020,20 +901,8 @@ function setSelectedCircle(next, { fetchIfMissing = false } = {}) {
   updateMapFromState();
 
   const code = cleanText(selectedCircle?.Abbrev || '');
-  const cid = selectedCircle?.Circle_id;
   const isStored = code && storedCountCodes.has(code);
   if (fetchIfMissing && code && !isStored) {
-    if (!CBC_WORKER_BASE_URL) {
-      clearLoadedCsvData();
-      panelEl.innerHTML =
-        '<div class="empty">CSV proxy is not configured. Set <b>VITE_CBC_WORKER_BASE</b> and rebuild, or use a stored circle.</div>';
-      summaryEl.innerHTML =
-        '<div class="empty">CSV proxy is not configured. Set <b>VITE_CBC_WORKER_BASE</b> and rebuild.</div>';
-      setDownloadingIndicator(false);
-      requestSidebarSync();
-      return;
-    }
-
     setDownloadingIndicator(true);
     clearLoadedCsvData();
     panelEl.innerHTML = '<div class="empty">Downloading circle data…</div>';
@@ -1041,15 +910,12 @@ function setSelectedCircle(next, { fetchIfMissing = false } = {}) {
     clearPlot('Click on a species above to plot');
 
     (async () => {
-      const name = selectedCircle?.Name || '';
-      await (async () => {
-        if (token !== circlePickToken) return;
-        if (cleanText(selectedCircle?.Abbrev || '') !== code) return;
-        await downloadAndIngestCircle({ abbrev: code, cid, name });
-      })();
+      const isCurrent = () => token === circlePickToken && cleanText(selectedCircle?.Abbrev || '') === code;
+      if (isCurrent()) await loadCircleFromData(code, isCurrent);
     })()
       .catch((err) => {
-        const msg = err?.message || String(err);
+        if (token !== circlePickToken) return;
+        const msg = `Could not load this circle: ${err?.message || String(err)}`;
         panelEl.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
         summaryEl.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
       })
@@ -1332,9 +1198,6 @@ function renderSelectedCircle() {
     return;
   }
   countSearchSelectedEl.classList.remove('hidden');
-  const url =
-    buildWorkerCsvDownloadUrl({ abbrev: selectedCircle.Abbrev, cid: selectedCircle.Circle_id, sy: 1, ey: CURRENT_MAX_COUNT_INDEX }) ||
-    buildDefaultCsvDownloadUrl({ abbrev: selectedCircle.Abbrev, cid: selectedCircle.Circle_id });
   countSearchSelectedEl.replaceChildren();
 
   const line = document.createElement('div');
@@ -1638,21 +1501,8 @@ function renderIngestedCountsList(index) {
     cell.className = 'update-cell';
     const meta = document.createElement('span');
     meta.className = 'update-meta';
-    meta.textContent = 'Click to update';
+    meta.textContent = noDataCodes.has(selectedCode) ? 'No data' : 'Loading…';
     cell.appendChild(meta);
-
-    const btnUp = document.createElement('button');
-    btnUp.className = 'update-button';
-    btnUp.type = 'button';
-    btnUp.dataset.action = 'update-count';
-    btnUp.dataset.code = selectedCode;
-    if (Number.isFinite(Number(selectedCircle?.Circle_id))) btnUp.dataset.cid = String(selectedCircle.Circle_id);
-    if (selectedCircle?.Name) btnUp.dataset.name = String(selectedCircle.Name);
-    btnUp.setAttribute('aria-label', 'Update');
-    btnUp.title = CBC_WORKER_BASE_URL ? 'Download and store' : 'CSV proxy is not configured';
-    btnUp.textContent = '↻';
-    if (!CBC_WORKER_BASE_URL) btnUp.classList.add('is-disabled');
-    cell.appendChild(btnUp);
 
     tdUpdate.appendChild(cell);
 
@@ -1700,18 +1550,9 @@ function renderIngestedCountsList(index) {
     if (updatedText) {
       const meta = document.createElement('span');
       meta.className = 'update-meta';
-      meta.textContent = `Updated ${updatedText}`;
+      meta.textContent = updatedText;
       cell.appendChild(meta);
     }
-
-    const btnUp = document.createElement('button');
-    btnUp.className = 'update-button';
-    btnUp.type = 'button';
-    btnUp.dataset.action = 'update-count';
-    btnUp.dataset.code = code;
-    btnUp.setAttribute('aria-label', 'Update');
-    btnUp.title = 'Update';
-    btnUp.textContent = '↻';
 
     const btnDel = document.createElement('button');
     btnDel.className = 'update-button delete-button';
@@ -1719,10 +1560,9 @@ function renderIngestedCountsList(index) {
     btnDel.dataset.action = 'delete-count';
     btnDel.dataset.code = code;
     btnDel.setAttribute('aria-label', 'Delete');
-    btnDel.title = 'Delete';
+    btnDel.dataset.tip = 'Remove from this browser';
     btnDel.textContent = 'X';
 
-    cell.appendChild(btnUp);
     cell.appendChild(btnDel);
     tdUpdate.appendChild(cell);
 
@@ -2193,60 +2033,6 @@ function inferCountIndexRange({ meta, weather, effort, participation }) {
   return { sy: Math.min(...idxs), ey: Math.max(...idxs) };
 }
 
-function inferMaxCountIndex({ meta, weather, effort, participation }) {
-  const r = inferCountIndexRange({ meta, weather, effort, participation });
-  return r ? r.ey : null;
-}
-
-function buildHistoricalSourceUrl({ countInfo, sy, ey }) {
-  const abbrev = cleanText(countInfo?.CountCode || '');
-  if (!abbrev) return null;
-  if (!Number.isFinite(sy) || !Number.isFinite(ey)) return null;
-
-  const params = new URLSearchParams();
-  params.set('rf', 'CSV');
-  params.set('so', '0');
-  params.set('abbrev', abbrev);
-  params.set('sy', String(sy));
-  params.set('ey', String(ey));
-
-  const cid = countInfo?.CountId;
-  const cidNum = typeof cid === 'number' ? cid : parseInt(String(cid || '').trim(), 10);
-  const knownCid = KNOWN_COUNT_IDS[abbrev] || null;
-  if (Number.isFinite(cidNum)) params.set('cid', String(cidNum));
-  else if (Number.isFinite(knownCid)) params.set('cid', String(knownCid));
-
-  return `${CBC_HISTORICAL_RESULTS_URL}?${params.toString()}`;
-}
-
-function normalizeUpdateUrl(url) {
-  if (!url) return null;
-  try {
-    const u = new URL(String(url));
-    if (u.protocol !== 'https:') return null;
-    const allowedHosts = new Set([
-      new URL(CBC_RESULTS_URL).host,
-      new URL(CBC_HISTORICAL_RESULTS_URL).host,
-    ]);
-    if (!allowedHosts.has(u.host)) return null;
-
-    u.searchParams.set('rf', 'CSV');
-    u.searchParams.set('so', '0');
-    u.searchParams.set('sy', '1');
-    u.searchParams.set('ey', String(CURRENT_MAX_COUNT_INDEX));
-
-    const hasCid = !!u.searchParams.get('cid');
-    const abbrev = (u.searchParams.get('abbrev') || '').trim();
-    if (!hasCid && abbrev && KNOWN_COUNT_IDS[abbrev]) {
-      u.searchParams.set('cid', String(KNOWN_COUNT_IDS[abbrev]));
-    }
-
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
 function parseCount(v) {
   if (v === undefined || v === null) return 0;
   if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : 0;
@@ -2258,32 +2044,25 @@ function parseCount(v) {
   return 0;
 }
 
-function yearFromCountDateString(countDate) {
-  const s = cleanText(countDate);
-  if (!s) return null;
-  const m = s.match(/\b(19\d{2}|20\d{2})\b/);
-  if (!m) return null;
-  const y = parseInt(m[1], 10);
-  return Number.isFinite(y) ? y : null;
+function countConflicts(species) {
+  let n = 0;
+  for (const row of species || []) for (const v of Object.values(row)) if (v === CONFLICT) n += 1;
+  return n;
 }
 
-function joinWeatherWithYearInfo(weatherRows, participantsEffortRows, metaRows) {
-  const peByIdx = new Map(participantsEffortRows.map((r) => [r.CountIndex, r]));
-  const metaByIdx = new Map(metaRows.map((r) => [r.CountIndex, r]));
+function hasTemperatures(weather) {
+  return (weather || []).some((r) => typeof r.LowTempF === 'number' || typeof r.HighTempF === 'number');
+}
 
-  return weatherRows.map((w) => {
-    const pe = peByIdx.get(w.CountIndex);
-    const meta = metaByIdx.get(w.CountIndex);
-    const Year = (pe && pe.Year) || (meta && meta.Year) || null;
-    const CountDate = (pe && pe.CountDate) || (meta && meta.CountDate) || null;
-    return { Year, CountDate, ...w };
-  });
+const WEATHER_COLUMNS = ['Year', 'CountDate', 'CountIndex', 'LowTempF', 'HighTempF', 'AMClouds', 'PMClouds', 'AMRain', 'PMRain', 'AMSnow', 'PMSnow'];
+function weatherColumns(weather) {
+  return hasTemperatures(weather) ? WEATHER_COLUMNS : WEATHER_COLUMNS.filter((c) => !c.endsWith('TempF'));
 }
 
 function renderSummary() {
   if (!summaryEl) return;
   if (!state.species) {
-    summaryEl.replaceChildren(Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No CSV loaded.' }));
+    summaryEl.replaceChildren(Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No circle loaded.' }));
     updateMapFromState();
     return;
   }
@@ -2311,6 +2090,10 @@ function renderSummary() {
     ['Effort years', r.effortYears || '—'],
     ['Participation years', r.participationYears || '—'],
   ];
+  const conflicts = countConflicts(state.species);
+  if (conflicts) {
+    rows.push(['Shown as ?', `${conflicts} ${conflicts === 1 ? 'count' : 'counts'}: Audubon's file has different numbers for the same species and year`]);
+  }
   for (const m of state.meta || []) {
     if (m?.Source) rows.push([`${m.Year} data`, `${m.Source}${m.CountDate ? `, count date ${m.CountDate}` : ''}`]);
   }
@@ -2340,10 +2123,10 @@ function renderCountHeader() {
   if (!state.species) {
     const selCode = cleanText(selectedCircle?.Abbrev || '');
     if (selectedCircle && selCode) {
-      const status = storedCountCodes.has(selCode) ? 'Stored' : 'Not downloaded yet';
+      const status = storedCountCodes.has(selCode) ? 'Stored' : noDataCodes.has(selCode) ? 'No data' : 'Loading…';
       countHeaderTextEl.textContent = `${selectedCircle.Name} (${selCode}) - ${status}`;
     } else {
-      countHeaderTextEl.textContent = 'Load a CSV or select existing count data';
+      countHeaderTextEl.textContent = 'Click a circle on the map or search by name';
     }
     requestSidebarSync();
     return;
@@ -2434,7 +2217,7 @@ function renderPanel(active) {
 
   if (!state.species) {
     panelHeaderEl.innerHTML = '';
-    panelEl.innerHTML = '<div class="empty">Table appears here when a CSV is loaded.</div>';
+    panelEl.innerHTML = '<div class="empty">The table appears here when a circle is loaded.</div>';
     return;
   }
 
@@ -2442,12 +2225,12 @@ function renderPanel(active) {
   const rightActions = [];
 
   rightActions.push(
-    `<button class="popout-button" type="button" data-action="export-table" aria-label="Download table" title="Download">⤓</button>`
+    `<button class="popout-button" type="button" data-action="export-table" aria-label="Download table" data-tip="Download">⤓</button>`
   );
 
   if (!IS_POPOUT_TABLE) {
     rightActions.push(
-      `<button class="popout-button" type="button" data-action="popout-table" aria-label="Pop out table" title="Pop out">⤢</button>`
+      `<button class="popout-button" type="button" data-action="popout-table" aria-label="Pop out table" data-tip="Pop out">⤢</button>`
     );
   }
 
@@ -2498,19 +2281,7 @@ function renderPanel(active) {
   }
 
   if (active === 'weather') {
-    panelEl.innerHTML = renderTable(state.weather, [
-      'Year',
-      'CountDate',
-      'CountIndex',
-      'LowTempF',
-      'HighTempF',
-      'AMClouds',
-      'PMClouds',
-      'AMRain',
-      'PMRain',
-      'AMSnow',
-      'PMSnow',
-    ]);
+    panelEl.innerHTML = renderTable(state.weather, weatherColumns(state.weather));
     return;
   }
 
@@ -2543,7 +2314,7 @@ function getTableConfig(active) {
       title: 'Weather',
       range: r.weatherYears || '—',
       rows: state.weather || [],
-      columns: ['Year', 'CountDate', 'CountIndex', 'LowTempF', 'HighTempF', 'AMClouds', 'PMClouds', 'AMRain', 'PMRain', 'AMSnow', 'PMSnow'],
+      columns: weatherColumns(state.weather),
     };
   }
   if (active === 'effort') {
@@ -2783,7 +2554,7 @@ async function renderPlot(active) {
       clearPlot('This record is hidden (sp.).');
       return;
     }
-    const years = (state.yearsFull || state.years || []).slice().sort((a, b) => a - b);
+    const years = (state.yearsFull || state.years || []).filter((yy) => row[String(yy)] !== CONFLICT).sort((a, b) => a - b);
     const missingYearsSet = new Set((state.missingYears || []).filter((y) => typeof y === 'number' && Number.isFinite(y)));
     const x = years;
     const markerColors = years.map((yy) => {
@@ -2806,6 +2577,10 @@ async function renderPlot(active) {
       .sort((a, b) => a.Year - b.Year);
     if (rows.length === 0) {
       clearPlot('No weather rows to plot.');
+      return;
+    }
+    if (!hasTemperatures(rows)) {
+      clearPlot('No temperatures to plot: the source file gives them without a unit (°F or °C).');
       return;
     }
     const x = rows.map((r) => r.Year);
@@ -2936,128 +2711,6 @@ async function downloadPngFromPlot() {
 
 
 
-async function parseUploadedFile(file) {
-  const name = String(file?.name || '').toLowerCase();
-
-  let countInfo;
-  let years;
-  let meta;
-  let speciesTable;
-  let pe;
-  let weatherRaw;
-
-  if (!name.endsWith('.csv')) {
-    throw new Error('Only .csv files are supported in this version.');
-  }
-
-  if (typeof file.size === 'number' && file.size > MAX_CSV_BYTES) {
-    throw new Error('Error: .csv files must be 10MB or smaller.');
-  }
-  const text = await file.text();
-  if (text.length > MAX_CSV_BYTES) {
-    throw new Error('Error: .csv files must be 10MB or smaller.');
-  }
-  const { parseHistoricalResultsByCountCsv } = await import('./csv_historical_results.js');
-  const parsed = parseHistoricalResultsByCountCsv(text);
-  countInfo = parsed.countInfo;
-  years = parsed.years;
-  meta = parsed.meta;
-  speciesTable = parsed.speciesTable;
-  pe = parsed.participantsEffort;
-  weatherRaw = parsed.weatherRaw;
-
-  const yearsFull = continuousYears(years);
-  const missingYears = missingYearsFromRanges(years, yearsFull);
-
-  const metaYearByIdx = new Map((meta || []).map((r) => [r.CountIndex, r.Year]));
-  pe = (pe || []).map((r) => {
-    const metaYear = metaYearByIdx.get(r?.CountIndex);
-    const yearFromDate = r?.CountDate ? yearFromCountDateString(r.CountDate) : null;
-    const Year =
-      (typeof metaYear === 'number' && Number.isFinite(metaYear))
-        ? metaYear
-        : (typeof yearFromDate === 'number' && Number.isFinite(yearFromDate))
-          ? yearFromDate
-          : (r?.Year ?? null);
-    return { ...r, Year };
-  });
-
-  const weather = joinWeatherWithYearInfo(weatherRaw || [], pe || [], meta || []);
-
-  const participation = (pe || []).map((r) => ({
-    Year: r.Year,
-    CountDate: r.CountDate,
-    CountIndex: r.CountIndex,
-    NumParticipants: r.NumParticipants,
-  }));
-
-  const effort = (pe || []).map((r) => ({
-    Year: r.Year,
-    CountDate: r.CountDate,
-    CountIndex: r.CountIndex,
-    NumHours: r.NumHours,
-  }));
-
-  const ranges = {
-    speciesYears: yearRangeStr(continuousYears(years)),
-    weatherYears: yearRangeStr(yearsFromRows(weather)),
-    effortYears: yearRangeStr(yearsFromRows(effort)),
-    participationYears: yearRangeStr(yearsFromRows(participation)),
-  };
-
-  const maxCountIndex = inferMaxCountIndex({ meta, weather, effort, participation });
-  const sourceUrlBase = buildHistoricalSourceUrl({ countInfo, sy: 1, ey: CURRENT_MAX_COUNT_INDEX });
-  const sourceUrl = sourceUrlBase ? normalizeUpdateUrl(sourceUrlBase) : null;
-
-  return {
-    years,
-    yearsFull,
-    missingYears,
-    meta,
-    sourceUrl,
-    maxCountIndex,
-    species: speciesTable,
-    weather,
-    effort,
-    participation,
-    countInfo,
-    ranges,
-  };
-}
-
-async function handleFile(file) {
-  try {
-    panelEl.innerHTML = '<div class="empty">Parsing file…</div>';
-    summaryEl.innerHTML = '<div class="empty">Processing…</div>';
-
-    const parsed = await parseUploadedFile(file);
-    state = {
-      ...parsed,
-      filename: file.name,
-      selectedSpecies: null,
-      speciesFilterRare: false,
-      speciesFilterOwls: false,
-    };
-
-    renderCountHeader();
-    renderSummary();
-    setActiveTab('species');
-
-    await setSelectedCircleByCode(state?.countInfo?.CountCode || '');
-
-    setTimeout(() => {
-      if (leafletMap) leafletMap.invalidateSize();
-    }, 0);
-
-    saveCurrentStateToSqlite().catch(() => {
-    });
-  } catch (e) {
-    const msg = e?.message || String(e);
-    summaryEl.innerHTML = `<div class="empty">Error: ${escapeHtml(msg)}</div>`;
-    panelEl.innerHTML = `<div class="empty">Error: ${escapeHtml(msg)}</div>`;
-  }
-}
-
 panelEl?.addEventListener('click', (e) => {
   const cell = e.target?.closest?.('[data-action="plot-species"]');
   if (!cell) return;
@@ -3075,8 +2728,15 @@ ingestedEl?.addEventListener('click', async (e) => {
     const code = deleteBtn.getAttribute('data-code');
     if (!code) return;
 
-    const ok = window.confirm(`Delete stored data for ${code}?`);
-    if (!ok) return;
+    if (!deleteBtn.classList.contains('is-confirming')) {
+      deleteBtn.classList.add('is-confirming');
+      deleteBtn.textContent = 'Remove?';
+      setTimeout(() => {
+        deleteBtn.classList.remove('is-confirming');
+        deleteBtn.textContent = 'X';
+      }, 4000);
+      return;
+    }
 
     (async () => {
       await idbDel(`${IDB_KEY_DB_PREFIX}${code}`);
@@ -3108,83 +2768,13 @@ ingestedEl?.addEventListener('click', async (e) => {
         renderCountHeader();
         renderSummary();
         panelHeaderEl.innerHTML = '';
-        panelEl.innerHTML = '<div class="empty">Table appears here when a CSV is loaded.</div>';
+        panelEl.innerHTML = '<div class="empty">The table appears here when a circle is loaded.</div>';
         clearPlot('Click on a species above to plot');
       }
     })().catch((err) => {
       const msg = err?.message || String(err);
       panelEl.innerHTML = `<div class="empty">Error: ${escapeHtml(msg)}</div>`;
     });
-
-    return;
-  }
-
-  const updateBtn = e.target?.closest?.('[data-action="update-count"]');
-  if (updateBtn) {
-    e.preventDefault();
-    const code = updateBtn.getAttribute('data-code');
-    if (!code) return;
-
-    const updateCell = updateBtn.closest?.('.update-cell');
-    const metaEl = updateCell?.querySelector?.('.update-meta') || null;
-    const metaPrev = metaEl ? metaEl.textContent : null;
-
-    const rawCid = updateBtn.getAttribute('data-cid');
-    const rawName = updateBtn.getAttribute('data-name');
-
-    const prevDisabled = updateBtn.disabled;
-    updateBtn.disabled = true;
-
-    if (metaEl) metaEl.textContent = 'Updating…';
-
-    (async () => {
-      let picked = null;
-
-      if (rawCid) {
-        const cidNum = parseInt(String(rawCid).trim(), 10);
-        if (Number.isFinite(cidNum)) {
-          picked = { Abbrev: code, Circle_id: cidNum, Name: rawName || '' };
-        }
-      }
-
-      if (!picked && KNOWN_COUNT_IDS[code]) {
-        picked = { Abbrev: code, Circle_id: KNOWN_COUNT_IDS[code] };
-      } else if (!picked) {
-        try {
-          const rows = await ensureCirclesIndexLoaded();
-          const hit = (rows || []).find((r) => r?.Abbrev === code);
-          if (hit && Number.isFinite(Number(hit.Circle_id))) {
-            picked = { Abbrev: hit.Abbrev, Circle_id: hit.Circle_id, Name: hit.Name };
-          }
-        } catch {
-        }
-      }
-
-      if (picked) {
-        await updateStoredCircleFromWorker({ abbrev: picked.Abbrev, cid: picked.Circle_id, name: picked.Name || '' });
-
-        const currentCode = cleanText(state?.countInfo?.CountCode || '');
-        const isCurrent = currentCode && currentCode === code;
-        const isSelected = cleanText(selectedCircle?.Abbrev || '') === cleanText(code);
-        if (isCurrent || isSelected || !state?.species) {
-          panelEl.innerHTML = '<div class="empty">Loading…</div>';
-          await loadStateFromSqlite(code);
-        }
-        return;
-      }
-
-      throw new Error('Could not resolve circle ID for update.');
-    })()
-      .catch((err) => {
-        const msg = err?.message || String(err);
-        panelEl.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
-
-        if (metaEl) metaEl.textContent = 'Update failed';
-      })
-      .finally(() => {
-        updateBtn.disabled = prevDisabled;
-        if (metaEl && metaEl.textContent === 'Updating…') metaEl.textContent = metaPrev || '';
-      });
 
     return;
   }
@@ -3218,49 +2808,7 @@ countSearchResultsEl?.addEventListener('click', async (e) => {
   const picked = rows.find((r) => r.Abbrev === code);
   if (!picked) return;
   setSelectedCircle(picked, { fetchIfMissing: true });
-});
-
-function onPickFile() {
-  fileInputEl?.click();
-}
-
-dropzoneEl?.addEventListener('click', onPickFile);
-dropzoneEl?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    onPickFile();
-  }
-});
-
-fileInputEl?.addEventListener('change', () => {
-  const f = fileInputEl.files?.[0];
-  if (!f) return;
-  handleFile(f);
-});
-
-const setDragState = (isActive) => {
-  if (!dropzoneEl) return;
-  dropzoneEl.style.background = isActive ? '#f2f6ff' : '#fafafa';
-};
-
-dropzoneEl?.addEventListener('dragover', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  try {
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-  } catch {
-  }
-  setDragState(true);
-});
-
-dropzoneEl?.addEventListener('dragleave', () => setDragState(false));
-dropzoneEl?.addEventListener('drop', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  setDragState(false);
-  const f = e.dataTransfer?.files?.[0];
-  if (!f) return;
-  handleFile(f);
+  if (storedCountCodes.has(code)) loadStateFromSqlite(code).catch(() => {});
 });
 
 const preventBrowserFileDrop = (e) => {
@@ -3310,3 +2858,19 @@ window.addEventListener('resize', () => {
   if (leafletMap) leafletMap.invalidateSize();
   requestSidebarSync();
 });
+
+const tipEl = document.createElement('div');
+tipEl.className = 'tip hidden';
+document.body.appendChild(tipEl);
+function showTip(e) {
+  const host = e.target?.closest?.('[data-tip]');
+  tipEl.classList.toggle('hidden', !host);
+  if (!host) return;
+  tipEl.textContent = host.dataset.tip;
+  const r = host.getBoundingClientRect();
+  tipEl.style.top = `${r.bottom + 6}px`;
+  tipEl.style.left = `${Math.max(6, Math.min(r.left, window.innerWidth - tipEl.offsetWidth - 6))}px`;
+}
+document.addEventListener('mouseover', showTip);
+document.addEventListener('focusin', showTip);
+document.addEventListener('click', () => tipEl.classList.add('hidden'));

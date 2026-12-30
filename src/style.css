@@ -1115,3 +1115,26 @@ body:not(.is-popout) .plot [data-role="plot-empty"]::after {
   display: inline-block;
   text-decoration: none;
 }
+
+.update-button.delete-button.is-confirming {
+  width: auto;
+  padding: 0 8px;
+  background: #b91c1c;
+  color: #fff;
+}
+
+.tip {
+  position: fixed;
+  z-index: 5000;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #2d3748;
+  color: #f4f6f8;
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.tip.hidden {
+  display: none;
+}

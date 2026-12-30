@@ -23,6 +23,9 @@ const SPECIES_MERGES = {
 
 export function mergeSpeciesAliases(rows) {
 	if (!Array.isArray(rows)) return rows;
+	// Plain Titmouse was split in two. Only fold it into Oak Titmouse where that is the one species the circle reports.
+	const names = new Set(rows.map((r) => r?.Species));
+	if (!names.has('Oak Titmouse') || names.has('Juniper Titmouse')) return rows;
 	const out = [];
 	const byName = new Map();
 	for (const r of rows) {
@@ -45,6 +48,10 @@ export function mergeSpeciesAliases(rows) {
 		}
 		for (const [k, v] of Object.entries(r)) {
 			if (!/^\d{4}$/.test(k)) continue;
+			if (acc[k] === '?' || v === '?') {
+				acc[k] = '?';
+				continue;
+			}
 			const a = typeof acc[k] === 'number' ? acc[k] : null;
 			const b = typeof v === 'number' ? v : null;
 			if (a === null && b === null) continue;
