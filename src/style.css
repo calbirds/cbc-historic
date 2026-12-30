@@ -859,6 +859,14 @@ body.is-popout-plot #plotPopoutOverlayBtn {
   color: var(--accent-teal);
 }
 
+.popout-button.is-text {
+  width: auto;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .popout-button:hover {
   background: var(--table-header-bg);
 }

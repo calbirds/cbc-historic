@@ -279,7 +279,7 @@ const mainTemplate = `
                 <select id="plotSpeciesSelect" class="panel-select" data-action="plot-species-select"></select>
               </div>
               <div class="plot-overlay-right">
-                <button id="plotExportOverlayBtn" class="popout-button" type="button" aria-label="Export CSV" data-tip="Export CSV">⤓</button>
+                <button id="plotExportOverlayBtn" class="popout-button is-text" type="button" aria-label="Download plot data (CSV)">Download</button>
                 <button id="plotPopoutOverlayBtn" class="popout-button" type="button" aria-label="Pop out plot" data-tip="Pop out">⤢</button>
               </div>
             </div>
@@ -2230,7 +2230,7 @@ function renderPanel(active) {
   const rightActions = [];
 
   rightActions.push(
-    `<button class="popout-button" type="button" data-action="export-table" aria-label="Download table" data-tip="Download">⤓</button>`
+    `<button class="popout-button is-text" type="button" data-action="export-table" aria-label="Download table (CSV)">Download</button>`
   );
 
   if (!IS_POPOUT_TABLE) {
