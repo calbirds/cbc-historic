@@ -1237,3 +1237,69 @@ body:not(.is-popout) .plot [data-role="plot-empty"]::after {
   gap: 12px;
   margin-top: 14px;
 }
+
+/* Phones: one column that scrolls, table and plot right under the map. */
+@media (max-width: 700px) {
+  html,
+  body {
+    height: auto;
+    overflow: auto;
+  }
+
+  body:not(.is-popout) #app,
+  body:not(.is-popout) .app {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .layout-cell,
+  .layout-stack,
+  .sidebar-card {
+    flex: none;
+  }
+
+  .content-row {
+    flex: none;
+  }
+
+  .content-row,
+  .layout-cell {
+    overflow: visible;
+  }
+
+  .layout-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    height: auto;
+    overflow: visible;
+  }
+
+  .layout-grid .gutter {
+    display: none;
+  }
+
+  .sidebar-card {
+    height: 25rem;
+  }
+
+  .layout-top-right {
+    height: 32rem;
+  }
+
+  .layout-bottom-right {
+    height: 24rem;
+  }
+
+  .count-header-bar,
+  .plot-bar,
+  .plot-overlay-right,
+  .tabs {
+    flex-wrap: wrap;
+  }
+
+  .plot-overlay-right {
+    margin-left: 0;
+  }
+}
